@@ -339,8 +339,9 @@ export default function TranslatorPage() {
     return null;
   }, []);
 
-  // ─── Play every sentence of a segment in order, audio-driven ─────────────
-  //     Never skips a sentence early. Waits for audio to fully complete.
+  // ─── Play every sentence of a segment in order, video-position-driven ───────
+  //     Waits for video to reach sentence.videoStart before playing each audio.
+  //     This ensures audio stays in sync with the visible video content.
   const playSegmentSequentially = useCallback(async (seg: number, job: SegJob): Promise<void> => {
     setActiveSeg(seg);
     activeSegRef.current = seg;
@@ -387,12 +388,33 @@ export default function TranslatorPage() {
       if (!readySent.audioUrl || readySent.sentenceStatus !== 'completed') continue;
       if (stopRequestedRef.current) break;
 
+      // ── SYNC: انتظر حتى يصل الفيديو لبداية الجملة ──────────────────────
+      //   إذا الفيديو تجاوز نهاية الجملة → تخطَّها
+      //   إذا الفيديو خلف البداية       → انتظر (حد أقصى 5 ثوانٍ)
+      const sentStart = readySent.videoStart;
+      const sentEnd   = readySent.videoEnd;
+
+      // تخطِّ الجملة إن تجاوز الفيديو نهايتها بأكثر من 1.5 ثانية
+      if (getCurrentTime() > sentEnd + 1.5) continue;
+
+      // انتظر حتى يصل الفيديو لبداية الجملة (بتسامح 0.2 ثانية)
+      if (getCurrentTime() < sentStart - 0.2) {
+        const waitMs  = Math.min((sentStart - getCurrentTime()) * 1000 + 800, 5000);
+        const deadline = Date.now() + waitMs;
+        while (Date.now() < deadline && !stopRequestedRef.current) {
+          if (getCurrentTime() >= sentStart - 0.1) break;
+          await new Promise(r => setTimeout(r, 40));
+        }
+      }
+
+      if (stopRequestedRef.current) break;
+
       // ── Update UI ────────────────────────────────────────────────────────
       currentSentIdxRef.current = i;
       setCurrentSentenceIdx(i);
       setCurrentSentence(readySent.arabicText);
 
-      // ── Apply per-sentence video slowdown ─────────────────────────────────
+      // ── Apply per-sentence video rate (يبطئ الفيديو عند الحاجة) ──────────
       const vRate = readySent.suggestedVideoRate ?? 1.0;
       ytRef.current?.setPlaybackRate(vRate);
       if (videoRef.current) videoRef.current.playbackRate = vRate;
@@ -401,10 +423,10 @@ export default function TranslatorPage() {
       await playAudioAndWait(readySent.audioUrl);
       if (stopRequestedRef.current) break;
 
-      // ── Restore speed, short breath gap between sentences ────────────────
+      // ── Restore speed — فجوة صغيرة بين الجمل ────────────────────────────
       ytRef.current?.setPlaybackRate(1.0);
       if (videoRef.current) videoRef.current.playbackRate = 1.0;
-      await new Promise(r => setTimeout(r, 150));
+      await new Promise(r => setTimeout(r, 60));
     }
 
     // Segment finished — reset display
@@ -413,7 +435,7 @@ export default function TranslatorPage() {
     currentSentIdxRef.current = -1;
     setCurrentSentence(null);
     setCurrentSentenceIdx(-1);
-  }, [playAudioAndWait]);
+  }, [playAudioAndWait, getCurrentTime]);
 
   // ─── Main translation entry point ────────────────────────────────────────
   //   Phase 1: pause video, wait for FIRST segment only (shows overlay once)
@@ -978,16 +1000,22 @@ export default function TranslatorPage() {
           </Button>
         </div>
 
-        {/* Pipeline progress — يظهر فقط أثناء معالجة القسم الأول */}
+        {/* Pipeline progress — Phase 1: overlay انتظار | Phase 2: شريط خلفي مع نقاط الأقسام */}
         <PipelineBar
-          isVisible={isRunning && isWaitingForProcess}
+          isVisible={isRunning && (isWaitingForProcess || firstSegmentDone)}
           progressText={processingProgress}
-          segmentLabel={activeSeg >= 0 ? segLabel(activeSeg) : ''}
+          segmentLabel={
+            isWaitingForProcess
+              ? (activeSeg >= 0 ? segLabel(activeSeg) : '')
+              : nextProcessingSegNum > 0
+                ? `القسم ${nextProcessingSegNum} - خلفية`
+                : ''
+          }
           done={false}
-          firstSegmentDone={false}
-          segments={[]}
+          firstSegmentDone={firstSegmentDone}
+          segments={segmentInfos}
           currentSegment={currentSegNum}
-          nextProcessingSegment={0}
+          nextProcessingSegment={nextProcessingSegNum}
         />
 
         {/* Current sentence */}
