@@ -11,4 +11,5 @@ dependencies = [
     "edge-tts>=6.1.12",
     "yt-dlp>=2025.1.1",
     "httpx>=0.28.1",
+    "faster-whisper>=1.2.1",
 ]
