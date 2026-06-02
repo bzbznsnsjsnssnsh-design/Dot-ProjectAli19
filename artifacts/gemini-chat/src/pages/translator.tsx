@@ -152,6 +152,8 @@ export default function TranslatorPage() {
   const [showGeminiPanel, setShowGeminiPanel] = useState(false);
   const [geminiPsid, setGeminiPsid] = useState('');
   const [geminiPsidts, setGeminiPsidts] = useState('');
+  const [geminiCookieFile, setGeminiCookieFile] = useState('');
+  const [geminiInputMode, setGeminiInputMode] = useState<'file' | 'manual'>('file');
   const [geminiSaving, setGeminiSaving] = useState(false);
   const [geminiCookieExpired, setGeminiCookieExpired] = useState(false);
   const [showSyncDetails, setShowSyncDetails] = useState(false);
@@ -674,6 +676,32 @@ export default function TranslatorPage() {
       setGeminiValidating(false);
     }
   }, [toast]);
+
+  // Save Gemini cookie from full Netscape file
+  const handleSaveGeminiCookieFile = async () => {
+    if (!geminiCookieFile.trim()) return;
+    setGeminiSaving(true);
+    try {
+      const r = await fetch('/api/cookies/parse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cookieFile: geminiCookieFile.trim() }),
+      });
+      const d = await r.json();
+      if (r.ok && d.saved) {
+        setGeminiStatus({ isReady: true, status: 'valid' });
+        setGeminiCookieExpired(false);
+        toast({ title: '✅ تم حفظ كوكيز Gemini AI بنجاح وتطبيقها فوراً' });
+        setGeminiCookieFile('');
+      } else {
+        toast({ title: 'فشل تحليل الكوكيز', description: d.detail || 'تأكد أن الملف يحتوي على __Secure-1PSID', variant: 'destructive' });
+      }
+    } catch {
+      toast({ title: 'خطأ في الشبكة', variant: 'destructive' });
+    } finally {
+      setGeminiSaving(false);
+    }
+  };
 
   // Save shared Gemini cookie (applies to all parts instantly)
   const handleSaveGeminiCookie = async () => {
@@ -1199,34 +1227,74 @@ export default function TranslatorPage() {
 
               {/* Add new shared Gemini cookie */}
               <div className="space-y-2">
-                <p className="text-xs text-slate-500 font-medium">إضافة Gemini Cookie (تُطبَّق على جميع الأجزاء تلقائياً):</p>
-                <div className="space-y-1.5">
-                  <input
-                    type="password"
-                    value={geminiPsid}
-                    onChange={e => setGeminiPsid(e.target.value)}
-                    placeholder="__Secure-1PSID (مطلوب)"
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-500 outline-none focus:border-violet-500/50 font-mono"
-                    dir="ltr"
-                  />
-                  <input
-                    type="password"
-                    value={geminiPsidts}
-                    onChange={e => setGeminiPsidts(e.target.value)}
-                    placeholder="__Secure-1PSIDTS (اختياري)"
-                    className="w-full px-3 py-2 text-xs rounded-lg bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-500 outline-none focus:border-violet-500/50 font-mono"
-                    dir="ltr"
-                  />
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-slate-500 font-medium">إضافة Gemini Cookie:</p>
+                  <div className="flex rounded-lg overflow-hidden border border-slate-700 text-[11px]">
+                    <button
+                      onClick={() => setGeminiInputMode('file')}
+                      className={`px-2.5 py-1 transition-colors ${geminiInputMode === 'file' ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}
+                    >
+                      📄 ملف كوكيز
+                    </button>
+                    <button
+                      onClick={() => setGeminiInputMode('manual')}
+                      className={`px-2.5 py-1 transition-colors ${geminiInputMode === 'manual' ? 'bg-violet-600 text-white' : 'bg-slate-800 text-slate-400 hover:bg-slate-700'}`}
+                    >
+                      ✏️ يدوي
+                    </button>
+                  </div>
                 </div>
-                <Button
-                  onClick={handleSaveGeminiCookie}
-                  disabled={geminiSaving || !geminiPsid.trim()}
-                  size="sm"
-                  className="w-full bg-violet-600 hover:bg-violet-500 gap-2"
-                >
-                  {geminiSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Shield className="w-3 h-3" />}
-                  {geminiSaving ? 'جاري الحفظ والتحقق...' : 'حفظ وتطبيق الكوكيز'}
-                </Button>
+
+                {geminiInputMode === 'file' ? (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] text-slate-500">الصق ملف الكوكيز كاملاً (Netscape HTTP Cookie File) — يتم استخراج PSID تلقائياً</p>
+                    <Textarea
+                      value={geminiCookieFile}
+                      onChange={e => setGeminiCookieFile(e.target.value)}
+                      placeholder={"# Netscape HTTP Cookie File\n.google.com\tTRUE\t/\tTRUE\t...\t__Secure-1PSID\tg.a000..."}
+                      className="bg-slate-800 border-slate-700 text-slate-100 placeholder:text-slate-600 font-mono text-xs h-28 resize-none"
+                      dir="ltr"
+                    />
+                    <Button
+                      onClick={handleSaveGeminiCookieFile}
+                      disabled={geminiSaving || !geminiCookieFile.trim()}
+                      size="sm"
+                      className="w-full bg-violet-600 hover:bg-violet-500 gap-2"
+                    >
+                      {geminiSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Shield className="w-3 h-3" />}
+                      {geminiSaving ? 'جاري الحفظ والتحقق...' : 'تحليل وحفظ الكوكيز'}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <p className="text-[10px] text-slate-500">أدخل قيمة الكوكي مباشرةً</p>
+                    <input
+                      type="password"
+                      value={geminiPsid}
+                      onChange={e => setGeminiPsid(e.target.value)}
+                      placeholder="__Secure-1PSID (مطلوب)"
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-500 outline-none focus:border-violet-500/50 font-mono"
+                      dir="ltr"
+                    />
+                    <input
+                      type="password"
+                      value={geminiPsidts}
+                      onChange={e => setGeminiPsidts(e.target.value)}
+                      placeholder="__Secure-1PSIDTS (اختياري)"
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-slate-800 border border-slate-700 text-slate-100 placeholder:text-slate-500 outline-none focus:border-violet-500/50 font-mono"
+                      dir="ltr"
+                    />
+                    <Button
+                      onClick={handleSaveGeminiCookie}
+                      disabled={geminiSaving || !geminiPsid.trim()}
+                      size="sm"
+                      className="w-full bg-violet-600 hover:bg-violet-500 gap-2"
+                    >
+                      {geminiSaving ? <Loader2 className="w-3 h-3 animate-spin" /> : <Shield className="w-3 h-3" />}
+                      {geminiSaving ? 'جاري الحفظ والتحقق...' : 'حفظ وتطبيق الكوكيز'}
+                    </Button>
+                  </div>
+                )}
               </div>
 
               <Button onClick={validateGemini} disabled={geminiValidating} size="sm" variant="outline"
