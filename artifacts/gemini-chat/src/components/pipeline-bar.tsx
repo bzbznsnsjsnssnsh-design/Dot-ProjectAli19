@@ -19,14 +19,14 @@ export interface SegmentInfo {
 }
 
 interface PipelineBarProps {
-  isVisible:        boolean;
-  progressText:     string;
-  segmentLabel:     string;
-  done:             boolean;
-  // ── النقطة 1: دعم الأقسام المتعددة ──────────────────────────────────
-  firstSegmentDone?: boolean;   // يُظهر الشريط الكلي بعد انتهاء القسم 1 فقط
-  segments?:         SegmentInfo[];
-  currentSegment?:   number;    // رقم القسم الحالي (1-based)
+  isVisible:              boolean;
+  progressText:           string;
+  segmentLabel:           string;
+  done:                   boolean;
+  firstSegmentDone?:      boolean;
+  segments?:              SegmentInfo[];
+  currentSegment?:        number;         // القسم الذي يشتغل الآن (بنفسجي)
+  nextProcessingSegment?: number;         // القسم الذي يُعالج في الخلفية (أزرق نابض)
 }
 
 interface PipelineStep {
@@ -71,47 +71,98 @@ function getStepIcon(text: string) {
 }
 
 // ── مكوّن نقاط الأقسام ────────────────────────────────────────────────────
+//
+//  ألوان الحالات:
+//  ✓ أخضر  → اكتمل التشغيل (completed)
+//  بنفسجي  → يشتغل الآن   (currentSegment)
+//  أزرق    → يُعالج في الخلفية (nextProcessingSegment)
+//  رمادي   → في الانتظار  (pending / لم يُشغَّل بعد)
 
 function SegmentDots({
   segments,
-  currentSegment,
+  currentSegment      = 0,
+  nextProcessingSegment = 0,
 }: {
-  segments: SegmentInfo[];
-  currentSegment: number;
+  segments:               SegmentInfo[];
+  currentSegment?:        number;
+  nextProcessingSegment?: number;
 }) {
   if (!segments || segments.length <= 1) return null;
+
   return (
     <div className="flex items-center gap-1.5 flex-wrap mt-2" dir="rtl">
       <span className="text-[10px] text-slate-500">الأقسام:</span>
+
       {segments.map((seg) => {
-        const isActive    = seg.index === currentSegment;
-        const isCompleted = seg.status === "completed";
-        const isFailed    = seg.status === "failed";
+        const isCompleted  = seg.status === "completed";
+        const isFailed     = seg.status === "failed";
+        const isPlaying    = !isCompleted && !isFailed && seg.index === currentSegment;
+        const isProcessing = !isCompleted && !isFailed && !isPlaying && seg.index === nextProcessingSegment;
+
+        const sizeClass = (isPlaying || isProcessing || isCompleted || isFailed) ? "w-6 h-6" : "w-5 h-5";
+
+        const colorClass = isCompleted
+          ? "bg-emerald-500/80 text-white"
+          : isFailed
+          ? "bg-red-500/70 text-white"
+          : isPlaying
+          ? "bg-violet-600 text-white shadow-lg shadow-violet-500/40"
+          : isProcessing
+          ? "bg-blue-500 text-white shadow-lg shadow-blue-500/40"
+          : "bg-slate-700 text-slate-400";
+
+        const title = isCompleted
+          ? `القسم ${seg.index} ✓ اكتمل`
+          : isPlaying
+          ? `القسم ${seg.index} ▶ يشتغل`
+          : isProcessing
+          ? `القسم ${seg.index} ⏳ يُعالج`
+          : `القسم ${seg.index}`;
+
         return (
           <motion.div
             key={seg.index}
-            title={`القسم ${seg.index}`}
+            title={title}
             initial={{ scale: 0.7, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             transition={{ delay: seg.index * 0.05 }}
-            className={`relative flex items-center justify-center rounded-full text-[10px] font-bold select-none
-              ${isActive    ? "w-6 h-6 bg-indigo-500 text-white shadow-lg shadow-indigo-500/40" : ""}
-              ${isCompleted ? "w-5 h-5 bg-emerald-500/80 text-white" : ""}
-              ${isFailed    ? "w-5 h-5 bg-red-500/70 text-white" : ""}
-              ${!isActive && !isCompleted && !isFailed ? "w-5 h-5 bg-slate-700 text-slate-400" : ""}
-            `}
+            className={`relative flex items-center justify-center rounded-full text-[10px] font-bold select-none ${sizeClass} ${colorClass}`}
           >
             {isCompleted ? "✓" : isFailed ? "✕" : seg.index}
-            {isActive && (
+
+            {/* بنفسجي نابض — القسم الذي يشتغل */}
+            {isPlaying && (
               <motion.div
-                className="absolute inset-0 rounded-full border-2 border-indigo-400"
-                animate={{ scale: [1, 1.45, 1], opacity: [1, 0, 1] }}
-                transition={{ duration: 1.5, repeat: Infinity }}
+                className="absolute inset-0 rounded-full border-2 border-violet-400"
+                animate={{ scale: [1, 1.5, 1], opacity: [0.8, 0, 0.8] }}
+                transition={{ duration: 1.6, repeat: Infinity, ease: "easeInOut" }}
+              />
+            )}
+
+            {/* أزرق نابض — القسم الذي يُعالج في الخلفية */}
+            {isProcessing && (
+              <motion.div
+                className="absolute inset-0 rounded-full border-2 border-blue-400"
+                animate={{ scale: [1, 1.5, 1], opacity: [0.8, 0, 0.8] }}
+                transition={{ duration: 1.2, repeat: Infinity, ease: "easeInOut" }}
               />
             )}
           </motion.div>
         );
       })}
+
+      {/* مفتاح الألوان */}
+      <div className="flex items-center gap-2 mr-1">
+        <span className="flex items-center gap-0.5 text-[9px] text-slate-500">
+          <span className="w-2 h-2 rounded-full bg-violet-600 inline-block" />▶ يشتغل
+        </span>
+        <span className="flex items-center gap-0.5 text-[9px] text-slate-500">
+          <span className="w-2 h-2 rounded-full bg-blue-500 inline-block" />⏳ يُعالج
+        </span>
+        <span className="flex items-center gap-0.5 text-[9px] text-slate-500">
+          <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />✓ أنهى
+        </span>
+      </div>
     </div>
   );
 }
@@ -123,9 +174,10 @@ export function PipelineBar({
   progressText,
   segmentLabel,
   done,
-  firstSegmentDone = false,
-  segments         = [],
-  currentSegment   = 1,
+  firstSegmentDone      = false,
+  segments              = [],
+  currentSegment        = 0,
+  nextProcessingSegment = 0,
 }: PipelineBarProps) {
   const [displayPercent, setDisplayPercent] = useState(0);
 
@@ -152,10 +204,10 @@ export function PipelineBar({
     if (isVisible && !done) setDisplayPercent(2);
   }, [segmentLabel]);
 
-  // نسبة التقدم الكلية عبر جميع الأقسام
-  const completedCount  = segments.filter((s) => s.status === "completed").length;
-  const totalCount      = segments.length;
-  const overallPercent  = totalCount > 0
+  // نسبة التقدم الكلية: فقط الأقسام التي انتهى تشغيلها (completed)
+  const completedCount = segments.filter((s) => s.status === "completed").length;
+  const totalCount     = segments.length;
+  const overallPercent = totalCount > 0
     ? Math.round(((completedCount + (done ? 1 : displayPercent / 100)) / totalCount) * 100)
     : displayPercent;
 
@@ -243,8 +295,13 @@ export function PipelineBar({
                     transition={{ duration: 0.5, ease: "easeOut" }}
                   />
                 </div>
-                {/* نقاط الأقسام */}
-                <SegmentDots segments={segments} currentSegment={currentSegment} />
+
+                {/* نقاط الأقسام مع الألوان الجديدة */}
+                <SegmentDots
+                  segments={segments}
+                  currentSegment={currentSegment}
+                  nextProcessingSegment={nextProcessingSegment}
+                />
               </motion.div>
             )}
           </AnimatePresence>

@@ -132,7 +132,8 @@ export default function TranslatorPage() {
   // ── النقطة 1: تتبع الأقسام للشريط التقدمي ──────────────────────────────
   const [firstSegmentDone, setFirstSegmentDone] = useState(false);
   const [segmentInfos, setSegmentInfos] = useState<SegmentInfo[]>([]);
-  const [currentSegNum, setCurrentSegNum] = useState(1);
+  const [currentSegNum, setCurrentSegNum] = useState(1);       // القسم الذي يشتغل الآن
+  const [nextProcessingSegNum, setNextProcessingSegNum] = useState(0); // القسم الذي يُعالج في الخلفية
   const [processingProgress, setProcessingProgress] = useState('');
   const [currentSentence, setCurrentSentence] = useState<string | null>(null);
   const [currentSentenceIdx, setCurrentSentenceIdx] = useState(-1);
@@ -492,7 +493,7 @@ export default function TranslatorPage() {
         ...prev,
         { index: segNum, total: segNum, status: "processing" as const },
       ]);
-      setCurrentSegNum(segNum);
+      // لا نغيّر currentSegNum هنا — يُعيَّن في الحلقة الرئيسية فقط
       console.log(`بدء job للقسم: ${seg} (رقم ${segNum})`);
       startSegJob(seg); // fire-and-forget — لا await هنا أبداً
     };
@@ -509,30 +510,69 @@ export default function TranslatorPage() {
       const afterSeg  = nextSeg + SEGMENT_STEP;
       const after2Seg = afterSeg + SEGMENT_STEP;
 
-      // pre-fetch: ابدأ القسم اللي بعد بعد التالي مسبقاً
+      // pre-launch upcoming segments
       launchSeg(afterSeg);
       launchSeg(after2Seg);
 
-      // علّم القسم الحالي كـ processing في شريط التقدم
+      const playingNum = segNumMap.current.get(curSeg) ?? 1;
+      const bgNum      = segNumMap.current.get(nextSeg) ?? 0;
+
+      // القسم الذي يشتغل (بنفسجي) والقسم الذي يُعالج في الخلفية (أزرق)
+      setCurrentSegNum(playingNum);
+      setNextProcessingSegNum(bgNum);
+
+      // علّم القسم الحالي كـ "يشتغل" في شريط التقدم
       setSegmentInfos((prev) =>
         prev.map((s) =>
-          s.index === segNumMap.current.get(curSeg) ? { ...s, status: "processing" as const } : s
+          s.index === playingNum ? { ...s, status: "processing" as const } : s
         )
       );
 
-      // شغّل القسم الحالي — بالتوازي مع تحميل التالي في الخلفية
+      // ── Background poller: يُحدِّث حالة القسم التالي أثناء تشغيل الحالي ──
+      let bgPollActive = true;
+      void (async () => {
+        while (bgPollActive && !stopRequestedRef.current) {
+          const nj = jobsRef.current.get(nextSeg);
+          if (!nj) { await new Promise(r => setTimeout(r, 300)); continue; }
+          if (nj.status === 'completed') break;
+          if (nj.jobId) {
+            try {
+              const data = await fetchStatus(nj.jobId);
+              if (data.jobId) {
+                jobsRef.current.set(nextSeg, {
+                  jobId: data.jobId,
+                  status: data.status,
+                  progress: data.progress,
+                  suggestedRate: data.suggestedRate,
+                  audioDurationSec: data.audioDurationSec,
+                  sentences: data.sentences,
+                });
+                setSentenceListVersion(v => v + 1);
+                if (bgNum > 0 && data.progress) {
+                  setProcessingProgress(`⏳ [قسم ${bgNum}] ${data.progress}`);
+                }
+              }
+            } catch {}
+          }
+          await new Promise(r => setTimeout(r, 500));
+        }
+      })();
+
+      // شغّل القسم الحالي — بالتوازي مع polling الخلفية
       await playSegmentSequentially(curSeg, job);
+      bgPollActive = false; // أوقف الـ polling الخلفي
 
-      // علّم القسم الحالي كمكتمل
+      // علّم القسم الحالي كمكتمل فوراً ← ✓ أخضر
       setSegmentInfos((prev) =>
         prev.map((s) =>
-          s.index === segNumMap.current.get(curSeg) ? { ...s, status: "completed" as const } : s
+          s.index === playingNum ? { ...s, status: "completed" as const } : s
         )
       );
+      setNextProcessingSegNum(0);
 
       if (stopRequestedRef.current) break;
 
-      // انتقل للقسم التالي — waitForSegment تنتظر jobId أيضاً الآن
+      // انتقل للقسم التالي — يجب أن يكون جاهزاً من الـ polling الخلفي
       console.log(`Phase2: انتقل للقسم ${nextSeg}`);
       const nextJob = await waitForSegment(nextSeg);
       if (!nextJob || stopRequestedRef.current) {
@@ -554,6 +594,7 @@ export default function TranslatorPage() {
     setCurrentSentence(null);
     setCurrentSentenceIdx(-1);
     setActiveSeg(-1);
+    setNextProcessingSegNum(0);
   }, [isValid, isRunning, muteOriginal, muteVideo, unmuteVideo, getCurrentTime,
       startSegJob, waitForSegment, playSegmentSequentially]);
 
@@ -573,6 +614,7 @@ export default function TranslatorPage() {
     setCurrentSentence(null);
     setCurrentSentenceIdx(-1);
     setActiveSeg(-1);
+    setNextProcessingSegNum(0);
     activeSegRef.current  = -1;
     currentSentIdxRef.current = -1;
     audioLoadedForSent.current = -1;
@@ -945,6 +987,7 @@ export default function TranslatorPage() {
           firstSegmentDone={firstSegmentDone}
           segments={segmentInfos}
           currentSegment={currentSegNum}
+          nextProcessingSegment={nextProcessingSegNum}
         />
 
         {/* Current sentence */}
