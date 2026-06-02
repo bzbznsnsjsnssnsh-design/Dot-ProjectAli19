@@ -574,7 +574,7 @@ async def process_video_segment(
         lang_arg = source_language if source_language and source_language != "auto" else "auto"
 
         whisper_proc = await asyncio.create_subprocess_exec(
-            "python3", str(whisper_script), audio_path, "small", lang_arg,
+            "python3", str(whisper_script), audio_path, "tiny", lang_arg,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )

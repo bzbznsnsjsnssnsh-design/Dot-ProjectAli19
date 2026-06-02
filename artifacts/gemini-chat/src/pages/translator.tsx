@@ -978,16 +978,16 @@ export default function TranslatorPage() {
           </Button>
         </div>
 
-        {/* Pipeline progress — النقطة 1 */}
+        {/* Pipeline progress — يظهر فقط أثناء معالجة القسم الأول */}
         <PipelineBar
-          isVisible={isRunning && (isWaitingForProcess || firstSegmentDone)}
+          isVisible={isRunning && isWaitingForProcess}
           progressText={processingProgress}
           segmentLabel={activeSeg >= 0 ? segLabel(activeSeg) : ''}
           done={false}
-          firstSegmentDone={firstSegmentDone}
-          segments={segmentInfos}
+          firstSegmentDone={false}
+          segments={[]}
           currentSegment={currentSegNum}
-          nextProcessingSegment={nextProcessingSegNum}
+          nextProcessingSegment={0}
         />
 
         {/* Current sentence */}
