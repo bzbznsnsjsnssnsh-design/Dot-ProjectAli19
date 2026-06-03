@@ -264,14 +264,28 @@ export default function TranslatorPage() {
     }
   }, [url, selectedVoice, selectedLanguage, toast]);
 
-  // ─── Play audio URL and wait for NATURAL completion (never cuts early) ───
+  // ─── Play audio URL and wait for NATURAL completion ─────────────────────
+  //     Automatically pauses / resumes audio when the YouTube video is paused.
   const playAudioAndWait = useCallback((audioUrl: string): Promise<void> => {
     return new Promise<void>((resolve) => {
       audioAbortRef.current = resolve;
       const audio = audioRef.current;
       audio.pause();
       audio.src = audioUrl;
+
+      // Poll every 200 ms — pause / resume audio in sync with video state
+      const pauseInterval = setInterval(() => {
+        const ytState = ytRef.current?.getPlayerState?.();
+        const videoPaused = ytState === YT_STATE.PAUSED;
+        if (videoPaused && !audio.paused && !audio.ended) {
+          audio.pause();
+        } else if (!videoPaused && audio.paused && !audio.ended) {
+          audio.play().catch(() => {});
+        }
+      }, 200);
+
       const finish = () => {
+        clearInterval(pauseInterval);
         audio.removeEventListener('ended',  finish);
         audio.removeEventListener('error',  finish);
         if (audioAbortRef.current === resolve) audioAbortRef.current = null;
@@ -390,30 +404,22 @@ export default function TranslatorPage() {
       if (!readySent.audioUrl || readySent.sentenceStatus !== 'completed') continue;
       if (stopRequestedRef.current) break;
 
-      // ── SYNC: مزامنة الفيديو مع بداية الجملة قبل تشغيل الصوت ──────────────
+      // ── SYNC: انتظر حتى يصل الفيديو لبداية الجملة (بدون seek أبداً) ──────
       //   videoStart مطلق (= whisper_start + segment_start_time)
-      //   إذا الانجراف > 0.8 ث: seek مباشر للفيديو (مزامنة صارمة)
-      //   إذا الفيديو خلف البداية: انتظر وصوله (حد 3 ث)
-      const sentStart = readySent.videoStart; // مطلق
-      const drift     = getCurrentTime() - sentStart;
-
-      if (drift > 0.8) {
-        // الفيديو متقدم → ارجع لموضع الجملة الصحيح
-        ytRef.current?.seekTo(sentStart, true);
-        ytRef.current?.playVideo();
-        if (videoRef.current) {
-          videoRef.current.currentTime = sentStart;
-          videoRef.current.play().catch(() => {});
-        }
-        await new Promise(r => setTimeout(r, 100));
-      } else if (drift < -0.3) {
-        // الفيديو متأخر → انتظر وصوله (حد 3 ث)
-        const deadline = Date.now() + 3000;
+      //   إذا الفيديو خلف → انتظر (حد 8 ث)
+      //   إذا الفيديو متقدم → شغّل فوراً (لا تتراجع للخلف)
+      const sentStart = readySent.videoStart;
+      const timeToSent = sentStart - getCurrentTime();
+      if (timeToSent > 0.3) {
+        const deadline = Date.now() + Math.min(timeToSent * 1000 + 600, 8000);
         while (Date.now() < deadline && !stopRequestedRef.current) {
-          if (getCurrentTime() >= sentStart - 0.05) break;
+          // احترم إيقاف الفيديو المؤقت — لا تنتهِ من الانتظار أثناء الإيقاف
+          const yt = ytRef.current?.getPlayerState?.();
+          if (yt !== YT_STATE.PAUSED && getCurrentTime() >= sentStart - 0.05) break;
           await new Promise(r => setTimeout(r, 40));
         }
       }
+      // إذا الفيديو متقدم (timeToSent <= 0): شغّل الصوت فوراً بدون seek
 
       if (stopRequestedRef.current) break;
 
@@ -427,11 +433,11 @@ export default function TranslatorPage() {
       ytRef.current?.setPlaybackRate(vRate);
       if (videoRef.current) videoRef.current.playbackRate = vRate;
 
-      // ── Play and block until audio finishes naturally ─────────────────────
+      // ── Play audio — pause/resume handled inside playAudioAndWait ─────────
       await playAudioAndWait(readySent.audioUrl);
       if (stopRequestedRef.current) break;
 
-      // ── Restore speed — بلا فجوة (الـ seek سيتولى المزامنة بالجملة التالية) ──
+      // ── Restore speed — بدون فجوة (لتفادي تراكم الانجراف) ───────────────
       ytRef.current?.setPlaybackRate(1.0);
       if (videoRef.current) videoRef.current.playbackRate = 1.0;
     }
