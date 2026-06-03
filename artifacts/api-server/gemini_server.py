@@ -621,21 +621,22 @@ async def process_video_segment(
             batch_end = min(batch_start + batch_size, len(raw_sentences))
             update_job(job_id, progress=f"🌍 ترجمة الجملة {batch_start + 1} - {batch_end} من {len(raw_sentences)}...")
 
-            try:
-                translations = await translate_with_gemini(batch_indexed, detected_lang, custom_prompt)
-                for i, text in translations.items():
-                    all_translations[batch_start + i] = text
+            # ── إعادة المحاولة حتى 3 مرات عند فشل Gemini (يحدث أثناء إعادة التحقق) ──
+            translations = {}
+            last_err = None
+            for attempt in range(3):
+                try:
+                    translations = await translate_with_gemini(batch_indexed, detected_lang, custom_prompt)
+                    last_err = None
+                    break
+                except Exception as e:
+                    last_err = e
+                    print(f"[TRANSLATE] فشلت المحاولة {attempt + 1}/3 للحزمة {batch_start // batch_size + 1}: {e}")
+                    if attempt < 2:
+                        await asyncio.sleep(2)  # انتظر إعادة التحقق من Gemini
 
-                append_translation_log(
-                    engine="Gemini AI",
-                    original_text=" | ".join(s["text"] for s in batch[:3]),
-                    translation=" | ".join(translations.values()),
-                    response_time_ms=1000,
-                    status="success",
-                    video_language=detected_lang,
-                    final_prompt=f"Batch {batch_start // batch_size + 1}",
-                )
-            except Exception as e:
+            if last_err:
+                # استخدم النص الأصلي كـ fallback أخير
                 for item in batch_indexed:
                     all_translations[item["i"]] = item["text"]
                 append_translation_log(
@@ -643,7 +644,19 @@ async def process_video_segment(
                     original_text=" | ".join(s["text"] for s in batch[:2]),
                     translation="",
                     status="error",
-                    error_message=str(e),
+                    error_message=str(last_err),
+                    video_language=detected_lang,
+                    final_prompt=f"Batch {batch_start // batch_size + 1}",
+                )
+            else:
+                for i, text in translations.items():
+                    all_translations[batch_start + i] = text
+                append_translation_log(
+                    engine="Gemini AI",
+                    original_text=" | ".join(s["text"] for s in batch[:3]),
+                    translation=" | ".join(translations.values()),
+                    response_time_ms=1000,
+                    status="success",
                     video_language=detected_lang,
                     final_prompt=f"Batch {batch_start // batch_size + 1}",
                 )

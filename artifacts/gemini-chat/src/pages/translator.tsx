@@ -390,21 +390,27 @@ export default function TranslatorPage() {
       if (!readySent.audioUrl || readySent.sentenceStatus !== 'completed') continue;
       if (stopRequestedRef.current) break;
 
-      // ── SYNC: انتظر حتى يصل الفيديو لبداية الجملة ──────────────────────
-      //   إذا الفيديو تجاوز نهاية الجملة → تخطَّها
-      //   إذا الفيديو خلف البداية       → انتظر (حد أقصى 5 ثوانٍ)
-      const sentStart = readySent.videoStart;
-      const sentEnd   = readySent.videoEnd;
+      // ── SYNC: مزامنة الفيديو مع بداية الجملة قبل تشغيل الصوت ──────────────
+      //   videoStart مطلق (= whisper_start + segment_start_time)
+      //   إذا الانجراف > 0.8 ث: seek مباشر للفيديو (مزامنة صارمة)
+      //   إذا الفيديو خلف البداية: انتظر وصوله (حد 3 ث)
+      const sentStart = readySent.videoStart; // مطلق
+      const drift     = getCurrentTime() - sentStart;
 
-      // تخطِّ الجملة إن تجاوز الفيديو نهايتها بأكثر من 1.5 ثانية
-      if (getCurrentTime() > sentEnd + 1.5) continue;
-
-      // انتظر حتى يصل الفيديو لبداية الجملة (بتسامح 0.2 ثانية)
-      if (getCurrentTime() < sentStart - 0.2) {
-        const waitMs  = Math.min((sentStart - getCurrentTime()) * 1000 + 800, 5000);
-        const deadline = Date.now() + waitMs;
+      if (drift > 0.8) {
+        // الفيديو متقدم → ارجع لموضع الجملة الصحيح
+        ytRef.current?.seekTo(sentStart, true);
+        ytRef.current?.playVideo();
+        if (videoRef.current) {
+          videoRef.current.currentTime = sentStart;
+          videoRef.current.play().catch(() => {});
+        }
+        await new Promise(r => setTimeout(r, 100));
+      } else if (drift < -0.3) {
+        // الفيديو متأخر → انتظر وصوله (حد 3 ث)
+        const deadline = Date.now() + 3000;
         while (Date.now() < deadline && !stopRequestedRef.current) {
-          if (getCurrentTime() >= sentStart - 0.1) break;
+          if (getCurrentTime() >= sentStart - 0.05) break;
           await new Promise(r => setTimeout(r, 40));
         }
       }
@@ -416,7 +422,7 @@ export default function TranslatorPage() {
       setCurrentSentenceIdx(i);
       setCurrentSentence(readySent.arabicText);
 
-      // ── Apply per-sentence video rate (يبطئ الفيديو عند الحاجة) ──────────
+      // ── Apply per-sentence video rate (يبطئ الفيديو إن طالت TTS) ──────────
       const vRate = readySent.suggestedVideoRate ?? 1.0;
       ytRef.current?.setPlaybackRate(vRate);
       if (videoRef.current) videoRef.current.playbackRate = vRate;
@@ -425,10 +431,9 @@ export default function TranslatorPage() {
       await playAudioAndWait(readySent.audioUrl);
       if (stopRequestedRef.current) break;
 
-      // ── Restore speed — فجوة صغيرة بين الجمل ────────────────────────────
+      // ── Restore speed — بلا فجوة (الـ seek سيتولى المزامنة بالجملة التالية) ──
       ytRef.current?.setPlaybackRate(1.0);
       if (videoRef.current) videoRef.current.playbackRate = 1.0;
-      await new Promise(r => setTimeout(r, 60));
     }
 
     // Segment finished — reset display
